@@ -1,0 +1,13 @@
+# Generated Xcode project & build artifacts
+*.xcodeproj/
+*.xcworkspace/
+build/
+DerivedData/
+Frameworks/Utreexod.xcframework/
+
+# macOS / Xcode user state
+.DS_Store
+xcuserdata/
+*.xcuserstate
+*.ipa
+*.zip

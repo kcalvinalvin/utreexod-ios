@@ -1,0 +1,52 @@
+name: UtreexodWallet
+options:
+  bundleIdPrefix: org.utreexo
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "16.0"
+  generateEmptyDirectories: true
+
+packages:
+  bdk-swift:
+    url: https://github.com/bitcoindevkit/bdk-swift
+    from: "3.2.0"
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ENABLE_BITCODE: NO
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  UtreexodWallet:
+    type: application
+    platform: iOS
+    sources:
+      - path: UtreexodApp
+        excludes:
+          - "**/*.md"
+    dependencies:
+      - package: bdk-swift
+        product: BitcoinDevKit
+      - framework: Frameworks/Utreexod.xcframework
+        embed: false
+    settings:
+      base:
+        INFOPLIST_FILE: UtreexodApp/Resources/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: org.utreexo.wallet
+        PRODUCT_NAME: Utreexod
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_STYLE: Automatic
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-ObjC"
+    scheme:
+      testTargets: []
+      gatherCoverageData: false

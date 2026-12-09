@@ -1,0 +1,117 @@
+name: Build Utreexod iOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      utreexod_repo:
+        description: "GitHub repository containing the embeddable utreexod mobile branch (owner/repo)"
+        required: false
+        default: "kcalvinalvin/utreexod"
+      utreexod_ref:
+        description: "Branch, tag, or commit SHA in utreexod"
+        required: false
+        default: "ios-mobile-library"
+
+jobs:
+  build-ios:
+    name: Build XCFramework & iOS App (macOS)
+    runs-on: macos-15
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout utreexod-ios
+        uses: actions/checkout@v4
+        with:
+          path: utreexod-ios
+
+      - name: Checkout utreexod (mobile branch)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.utreexod_repo || 'kcalvinalvin/utreexod' }}
+          ref: ${{ inputs.utreexod_ref || 'ios-mobile-library' }}
+          path: utreexod
+
+      - name: Setup Go 1.26
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: utreexod/go.sum
+
+      - name: Run Go unit & embedded node tests
+        working-directory: utreexod
+        run: |
+          go test -v ./electrum/... ./wallet/... ./node/... ./mobile/...
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build Utreexod.xcframework via gomobile
+        working-directory: utreexod-ios
+        run: |
+          chmod +x scripts/build-xcframework.sh
+          ./scripts/build-xcframework.sh "$GITHUB_WORKSPACE/utreexod"
+
+      - name: Generate Xcode project with XcodeGen
+        working-directory: utreexod-ios
+        run: xcodegen generate
+
+      - name: Build for iOS Simulator (compile check)
+        working-directory: utreexod-ios
+        run: |
+          xcodebuild \
+            -project UtreexodWallet.xcodeproj \
+            -scheme UtreexodWallet \
+            -destination 'generic/platform=iOS Simulator' \
+            -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Build Release for iOS Device (arm64, unsigned)
+        working-directory: utreexod-ios
+        run: |
+          xcodebuild \
+            -project UtreexodWallet.xcodeproj \
+            -scheme UtreexodWallet \
+            -sdk iphoneos \
+            -arch arm64 \
+            -configuration Release \
+            -derivedDataPath build/device \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA (for SideStore / AltStore / Sideloadly)
+        working-directory: utreexod-ios
+        run: |
+          APP_PATH="build/device/Build/Products/Release-iphoneos/Utreexod.app"
+          test -d "$APP_PATH"
+          rm -rf build/Payload build/Utreexod-unsigned.ipa
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          (cd build && zip -qry Utreexod-unsigned.ipa Payload)
+          ls -lh build/Utreexod-unsigned.ipa
+
+      - name: Archive Utreexod.xcframework
+        working-directory: utreexod-ios
+        run: |
+          (cd Frameworks && zip -qry ../build/Utreexod.xcframework.zip Utreexod.xcframework)
+          ls -lh build/Utreexod.xcframework.zip
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Utreexod-iOS-unsigned-ipa
+          path: utreexod-ios/build/Utreexod-unsigned.ipa
+          retention-days: 30
+
+      - name: Upload Utreexod.xcframework artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Utreexod-xcframework
+          path: utreexod-ios/build/Utreexod.xcframework.zip
+          retention-days: 30
