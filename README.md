@@ -35,12 +35,15 @@ A native SwiftUI Bitcoin full node and wallet for iOS powered by an embedded **u
 - **Trustless spending from a CSN**: Your BIP39 private keys stay in the iOS Keychain (used only by `bdk-swift`). Only the depth-3 BIP84 account `xpub`/`tpub` is registered with `utreexod`'s `WatchOnlyWallet`, which maintains live Utreexo inclusion proofs for your UTXOs and proves outgoing transactions before relaying them to peers.
 - **Mobile-safe defaults**: 384 MiB `GOMEMLIMIT`, `GOGC=25`, 550 MiB block pruning, max 8 peers, iCloud backup exclusion on blockchain data, graceful flush on backgrounding, and `BGProcessingTask` catch-up while charging.
 
-## Building Without a Mac (GitHub Actions CI)
+## Deploying to TestFlight (No Mac Required)
+
+See [`docs/TESTFLIGHT.md`](docs/TESTFLIGHT.md) for the complete browser + GitHub Actions TestFlight setup (supports both persistent `.p12` signing generated on Linux via `scripts/make-apple-cert-p12.sh` and `.p8`-only Xcode Cloud Signing via `.github/workflows/testflight.yml`).
+
+## Building Unsigned IPA via GitHub Actions
 
 1. Push the `ios-mobile-library` branch from `utreexod` to your fork (e.g., `kcalvinalvin/utreexod`).
 2. Push this `utreexod-ios` repo to GitHub.
-3. Run the **Build Utreexod iOS** workflow (`.github/workflows/build-ios.yml`) on GitHub's `macos-15` runner (automatically triggered on push or manually via **Actions → Run workflow** with custom `utreexod_repo` / `utreexod_ref`).
-4. Download the **`Utreexod-iOS-unsigned-ipa`** artifact and install it on your iPhone using **SideStore**, **AltStore**, or **Sideloadly**.
+3. Run **Build Utreexod iOS** (`.github/workflows/build-ios.yml`) for an unsigned `.ipa`, or **Deploy to TestFlight** (`.github/workflows/testflight.yml`) to sign and upload directly to TestFlight.
 
 ## Local Build (if you have a Mac with Xcode)
 

@@ -114,7 +114,7 @@ struct SettingsView: View {
                 }
 
                 Section("About") {
-                    LabeledContent("App Version", value: "0.1.0")
+                    LabeledContent("App Version", value: appVersionString)
                     LabeledContent("Embedded utreexod", value: nodeManager.utreexodVersion)
                     LabeledContent("Wallet Engine", value: "bdk-swift 3.2.0 (BIP84)")
                 }
@@ -159,6 +159,12 @@ struct SettingsView: View {
                 Text("Make sure you have backed up your 12-word recovery phrase first. Without it, funds cannot be recovered.")
             }
         }
+    }
+
+    private var appVersionString: String {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
+        return "\(version) (\(build))"
     }
 }
 
