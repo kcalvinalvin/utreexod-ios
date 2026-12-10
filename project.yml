@@ -36,8 +36,9 @@ targets:
     settings:
       base:
         INFOPLIST_FILE: UtreexodApp/Resources/Info.plist
-        PRODUCT_BUNDLE_IDENTIFIER: org.utreexo.wallet
+        PRODUCT_BUNDLE_IDENTIFIER: info.kcalvinalvin.utreexod
         PRODUCT_NAME: Utreexod
+        PRODUCT_MODULE_NAME: UtreexodWallet
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CODE_SIGN_STYLE: Automatic

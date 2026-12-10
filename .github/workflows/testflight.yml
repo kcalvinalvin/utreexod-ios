@@ -12,7 +12,7 @@ on:
         required: false
         default: ""
       bundle_id:
-        description: "iOS Bundle Identifier (defaults to vars.APP_BUNDLE_ID or org.utreexo.wallet)"
+        description: "iOS Bundle Identifier (defaults to info.kcalvinalvin.utreexod)"
         required: false
         default: ""
       utreexod_repo:
@@ -23,33 +23,35 @@ on:
         description: "Branch, tag, or commit SHA in utreexod"
         required: false
         default: "ios-mobile-library"
-      skip_upload:
-        description: "Build and sign archive/IPA only (do not upload to TestFlight)"
+      upload_testflight:
+        description: "Upload signed archive to TestFlight"
         type: boolean
         required: false
-        default: false
+        default: true
+
+permissions:
+  contents: read
 
 jobs:
   testflight:
-    name: Build, Sign & Upload to TestFlight
+    name: Build, Cloud Sign & Upload to TestFlight
     runs-on: macos-15
     timeout-minutes: 50
 
     steps:
-      - name: Validate required TestFlight secrets
+      - name: Resolve TestFlight configuration
         env:
-          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
-          ASC_KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
-          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          CERT_P12_B64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
-          CERT_PASS: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
-          PROFILE_B64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          # Supports the exact same secret names as kcalvinalvin/revue, plus legacy names.
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID || secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID || secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY || secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          set -euo pipefail
           missing=0
-          for name in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 TEAM_ID; do
+          for name in ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY APPLE_TEAM_ID; do
             if [ -z "${!name}" ]; then
-              echo "::error::Missing required GitHub Secret for $name (see docs/TESTFLIGHT.md)"
+              echo "::error::Missing required GitHub Secret: $name (reuse the same 4 secrets from revue; see docs/TESTFLIGHT.md)"
               missing=1
             fi
           done
@@ -57,25 +59,19 @@ jobs:
             exit 1
           fi
 
-          if [ -n "$CERT_P12_B64" ] && [ -n "$PROFILE_B64" ]; then
-            echo "SIGNING_MODE=manual" >> "$GITHUB_ENV"
-            echo "Using manual signing (.p12 + .mobileprovision) — zero certificate churn."
-          else
-            echo "SIGNING_MODE=automatic" >> "$GITHUB_ENV"
-            echo "::notice::Using Xcode Cloud Signing (.p8 API key only). Note: Apple caps auto-created API certificates; for unlimited CI builds, add IOS_DIST_CERT_P12_BASE64 + IOS_PROVISIONING_PROFILE_BASE64 (see docs/TESTFLIGHT.md)."
-          fi
-
           BUNDLE_ID="${{ inputs.bundle_id }}"
           if [ -z "$BUNDLE_ID" ]; then
             BUNDLE_ID="${{ vars.APP_BUNDLE_ID }}"
           fi
           if [ -z "$BUNDLE_ID" ]; then
-            BUNDLE_ID="org.utreexo.wallet"
+            BUNDLE_ID="info.kcalvinalvin.utreexod"
           fi
+
           BUILD_NUM="${{ inputs.build_number }}"
           if [ -z "$BUILD_NUM" ]; then
             BUILD_NUM="${{ github.run_number }}"
           fi
+
           echo "RESOLVED_BUNDLE_ID=$BUNDLE_ID" >> "$GITHUB_ENV"
           echo "RESOLVED_VERSION=${{ inputs.marketing_version || '0.1.0' }}" >> "$GITHUB_ENV"
           echo "RESOLVED_BUILD_NUMBER=$BUILD_NUM" >> "$GITHUB_ENV"
@@ -116,165 +112,54 @@ jobs:
         working-directory: utreexod-ios
         run: xcodegen generate
 
-      - name: Install App Store Connect API key (.p8)
+      - name: Archive & Cloud-Sign Upload to TestFlight
+        working-directory: utreexod-ios
         env:
-          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
-          ASC_KEY_P8: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID || secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID || secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY || secrets.APP_STORE_CONNECT_API_KEY_P8 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          UPLOAD_TF: ${{ inputs.upload_testflight }}
         run: |
-          KEY_DIR="$HOME/.appstoreconnect/private_keys"
-          mkdir -p "$KEY_DIR"
+          set -euo pipefail
+
+          KEY_DIR="$RUNNER_TEMP/private_keys"
           KEY_PATH="$KEY_DIR/AuthKey_${ASC_KEY_ID}.p8"
-          # Support either raw PEM contents or base64-encoded .p8 secret.
-          if printf '%s' "$ASC_KEY_P8" | grep -q "BEGIN PRIVATE KEY"; then
-            printf '%s\n' "$ASC_KEY_P8" > "$KEY_PATH"
-          else
-            printf '%s' "$ASC_KEY_P8" | base64 --decode > "$KEY_PATH"
-          fi
-          chmod 600 "$KEY_PATH"
-          grep -q "BEGIN PRIVATE KEY" "$KEY_PATH"
-          echo "ASC_KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
+          mkdir -p "$KEY_DIR"
 
-      - name: Install signing certificate & provisioning profile (Manual mode)
-        if: env.SIGNING_MODE == 'manual'
-        env:
-          CERT_P12_B64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
-          CERT_PASS: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
-          PROFILE_B64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
-        run: |
-          KEYCHAIN_PATH="$RUNNER_TEMP/utreexod-signing.keychain-db"
-          KEYCHAIN_PASS="$(uuidgen)"
-          CERT_PATH="$RUNNER_TEMP/dist_cert.p12"
-          PROFILE_TMP="$RUNNER_TEMP/profile.mobileprovision"
+          # Normalize .p8 private key whether stored as multi-line PEM, single-line PEM, or base64.
+          python3 - "$KEY_PATH" <<'PY'
+          import base64, os, re, sys
 
-          printf '%s' "$CERT_P12_B64" | base64 --decode > "$CERT_PATH"
-          printf '%s' "$PROFILE_B64" | base64 --decode > "$PROFILE_TMP"
+          out_path = sys.argv[1]
+          raw = os.environ["ASC_PRIVATE_KEY"].strip()
+          if "BEGIN PRIVATE KEY" not in raw:
+              try:
+                  decoded = base64.b64decode(raw).decode("utf-8")
+                  if "BEGIN PRIVATE KEY" in decoded:
+                      raw = decoded
+              except Exception:
+                  pass
 
-          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
-          security set-keychain-settings -lut 3600 "$KEYCHAIN_PATH"
-          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
-          security import "$CERT_PATH" \
-            -P "$CERT_PASS" \
-            -A -t cert -f pkcs12 \
-            -k "$KEYCHAIN_PATH"
-          security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
-          security default-keychain -s "$KEYCHAIN_PATH"
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          m = re.search(r"-----BEGIN PRIVATE KEY-----(.*?)-----END PRIVATE KEY-----", raw, re.S)
+          body = re.sub(r"\s+", "", m.group(1) if m else raw)
+          lines = [body[i:i+64] for i in range(0, len(body), 64)]
+          pem = "-----BEGIN PRIVATE KEY-----\n" + "\n".join(lines) + "\n-----END PRIVATE KEY-----\n"
 
-          PROFILE_PLIST="$RUNNER_TEMP/profile.plist"
-          security cms -D -i "$PROFILE_TMP" > "$PROFILE_PLIST"
-          PROFILE_UUID="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$PROFILE_PLIST")"
-          PROFILE_NAME="$(/usr/libexec/PlistBuddy -c 'Print :Name' "$PROFILE_PLIST")"
-
-          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
-          cp "$PROFILE_TMP" "$HOME/Library/MobileDevice/Provisioning Profiles/${PROFILE_UUID}.mobileprovision"
-
-          echo "SIGNING_KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
-          echo "PROFILE_UUID=$PROFILE_UUID" >> "$GITHUB_ENV"
-          echo "PROFILE_NAME=$PROFILE_NAME" >> "$GITHUB_ENV"
-          echo "Installed provisioning profile: $PROFILE_NAME ($PROFILE_UUID)"
-
-      - name: Archive Release build (Manual signing)
-        if: env.SIGNING_MODE == 'manual'
-        working-directory: utreexod-ios
-        env:
-          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          xcodebuild archive \
-            -project UtreexodWallet.xcodeproj \
-            -scheme UtreexodWallet \
-            -configuration Release \
-            -destination 'generic/platform=iOS' \
-            -archivePath "$RUNNER_TEMP/Utreexod.xcarchive" \
-            PRODUCT_BUNDLE_IDENTIFIER="$RESOLVED_BUNDLE_ID" \
-            MARKETING_VERSION="$RESOLVED_VERSION" \
-            CURRENT_PROJECT_VERSION="$RESOLVED_BUILD_NUMBER" \
-            DEVELOPMENT_TEAM="$TEAM_ID" \
-            CODE_SIGN_STYLE=Manual \
-            CODE_SIGN_IDENTITY="Apple Distribution" \
-            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME"
-
-      - name: Archive Release build (Xcode Cloud Signing)
-        if: env.SIGNING_MODE == 'automatic'
-        working-directory: utreexod-ios
-        env:
-          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
-        run: |
-          xcodebuild archive \
-            -project UtreexodWallet.xcodeproj \
-            -scheme UtreexodWallet \
-            -configuration Release \
-            -destination 'generic/platform=iOS' \
-            -archivePath "$RUNNER_TEMP/Utreexod.xcarchive" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$ASC_KEY_PATH" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-            PRODUCT_BUNDLE_IDENTIFIER="$RESOLVED_BUNDLE_ID" \
-            MARKETING_VERSION="$RESOLVED_VERSION" \
-            CURRENT_PROJECT_VERSION="$RESOLVED_BUILD_NUMBER" \
-            DEVELOPMENT_TEAM="$TEAM_ID" \
-            CODE_SIGN_STYLE=Automatic
-
-      - name: Export signed IPA (Manual signing)
-        if: env.SIGNING_MODE == 'manual'
-        env:
-          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          EXPORT_PLIST="$RUNNER_TEMP/ExportOptions.plist"
-          python3 - "$EXPORT_PLIST" "$TEAM_ID" "$RESOLVED_BUNDLE_ID" "$PROFILE_NAME" <<'PY'
-          import plistlib, sys
-          out_path, team_id, bundle_id, profile_name = sys.argv[1:5]
-          plist = {
-              "method": "app-store-connect",
-              "destination": "export",
-              "signingStyle": "manual",
-              "teamID": team_id,
-              "signingCertificate": "Apple Distribution",
-              "provisioningProfiles": {bundle_id: profile_name},
-              "uploadSymbols": True,
-              "manageAppVersionAndBuildNumber": False,
-          }
-          with open(out_path, "wb") as f:
-              plistlib.dump(plist, f)
+          with open(out_path, "w") as f:
+              f.write(pem)
+          os.chmod(out_path, 0o600)
           PY
 
-          xcodebuild -exportArchive \
-            -archivePath "$RUNNER_TEMP/Utreexod.xcarchive" \
-            -exportPath "$RUNNER_TEMP/export" \
-            -exportOptionsPlist "$EXPORT_PLIST"
-
-          ls -lh "$RUNNER_TEMP/export"
-
-      - name: Upload signed IPA to TestFlight (Manual signing)
-        if: env.SIGNING_MODE == 'manual' && inputs.skip_upload != true
-        env:
-          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
-        run: |
-          IPA_FILE="$(find "$RUNNER_TEMP/export" -name '*.ipa' | head -n 1)"
-          test -f "$IPA_FILE"
-          xcrun altool --upload-app \
-            --type ios \
-            --file "$IPA_FILE" \
-            --apiKey "$ASC_KEY_ID" \
-            --apiIssuer "$ASC_ISSUER_ID"
-
-      - name: Export and Upload to TestFlight (Xcode Cloud Signing)
-        if: env.SIGNING_MODE == 'automatic'
-        env:
-          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
-          SKIP_UPLOAD: ${{ inputs.skip_upload }}
-        run: |
+          ARCHIVE_PATH="$RUNNER_TEMP/Utreexod.xcarchive"
+          EXPORT_DIR="$RUNNER_TEMP/export"
+          EXPORT_PLIST="$RUNNER_TEMP/ExportOptions.plist"
           DEST="upload"
-          if [ "$SKIP_UPLOAD" = "true" ]; then
+          if [ "$UPLOAD_TF" != "true" ]; then
             DEST="export"
           fi
-          EXPORT_PLIST="$RUNNER_TEMP/ExportOptions.plist"
-          python3 - "$EXPORT_PLIST" "$TEAM_ID" "$DEST" <<'PY'
+
+          python3 - "$EXPORT_PLIST" "$APPLE_TEAM_ID" "$DEST" <<'PY'
           import plistlib, sys
           out_path, team_id, dest = sys.argv[1:4]
           plist = {
@@ -289,17 +174,36 @@ jobs:
               plistlib.dump(plist, f)
           PY
 
+          echo "==> Archiving Utreexod (${RESOLVED_BUNDLE_ID}, v${RESOLVED_VERSION} build ${RESOLVED_BUILD_NUMBER}) without minting an ephemeral Development cert..."
+          xcodebuild archive \
+            -project UtreexodWallet.xcodeproj \
+            -scheme UtreexodWallet \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$ARCHIVE_PATH" \
+            PRODUCT_BUNDLE_IDENTIFIER="$RESOLVED_BUNDLE_ID" \
+            MARKETING_VERSION="$RESOLVED_VERSION" \
+            CURRENT_PROJECT_VERSION="$RESOLVED_BUILD_NUMBER" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+          echo "==> Cloud signing and uploading to TestFlight (destination=${DEST})..."
           xcodebuild -exportArchive \
-            -archivePath "$RUNNER_TEMP/Utreexod.xcarchive" \
-            -exportPath "$RUNNER_TEMP/export" \
+            -archivePath "$ARCHIVE_PATH" \
+            -exportPath "$EXPORT_DIR" \
             -exportOptionsPlist "$EXPORT_PLIST" \
             -allowProvisioningUpdates \
-            -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyPath "$KEY_PATH" \
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID"
 
-      - name: Upload signed IPA artifact (when exported)
-        if: env.SIGNING_MODE == 'manual' || inputs.skip_upload == true
+          rm -rf "$KEY_DIR"
+          echo "==> Done! Build ${RESOLVED_BUILD_NUMBER} will appear in TestFlight after Apple processing."
+
+      - name: Upload signed IPA artifact (when upload_testflight=false)
+        if: inputs.upload_testflight == false
         uses: actions/upload-artifact@v4
         with:
           name: Utreexod-TestFlight-IPA-build-${{ env.RESOLVED_BUILD_NUMBER }}
@@ -307,11 +211,6 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      - name: Clean up signing secrets
+      - name: Clean up private key
         if: always()
-        run: |
-          rm -rf "$HOME/.appstoreconnect/private_keys"
-          rm -f "$RUNNER_TEMP/dist_cert.p12" "$RUNNER_TEMP/profile.mobileprovision" "$RUNNER_TEMP/profile.plist"
-          if [ -n "${SIGNING_KEYCHAIN_PATH:-}" ] && [ -f "$SIGNING_KEYCHAIN_PATH" ]; then
-            security delete-keychain "$SIGNING_KEYCHAIN_PATH" || true
-          fi
+        run: rm -rf "$RUNNER_TEMP/private_keys"

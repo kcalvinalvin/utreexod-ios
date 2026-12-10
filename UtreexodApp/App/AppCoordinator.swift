@@ -5,7 +5,7 @@ import UIKit
 @MainActor
 final class AppCoordinator: ObservableObject {
     static let backgroundSyncTaskIdentifier: String = {
-        let bundleID = Bundle.main.bundleIdentifier ?? "org.utreexo.wallet"
+        let bundleID = Bundle.main.bundleIdentifier ?? "info.kcalvinalvin.utreexod"
         return "\(bundleID).sync"
     }()
 
