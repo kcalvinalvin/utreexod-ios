@@ -35,7 +35,7 @@ permissions:
 jobs:
   testflight:
     name: Build, Cloud Sign & Upload to TestFlight
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 50
 
     steps:
