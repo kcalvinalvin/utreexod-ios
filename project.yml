@@ -48,6 +48,7 @@ targets:
         OTHER_LDFLAGS:
           - "$(inherited)"
           - "-ObjC"
+          - "-lresolv"
     scheme:
       testTargets: []
       gatherCoverageData: false
